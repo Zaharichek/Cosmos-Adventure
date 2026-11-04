@@ -2,6 +2,7 @@ import {world, system} from "@minecraft/server";
 import {detach_wires, attach_to_wires} from "../blocks/aluminum_wire"
 import { attach_to_machine, attach_pipes, detach_pipes } from "../blocks/fluid_pipe";
 import { rotate_base } from "../mullti_blocks/blocks/MinerBase";
+import { get_data } from "../machines/Machine";
 
 const directions = ["north", "east", "south", "west"]
 
@@ -22,6 +23,15 @@ export function remove(block) {
   detach_pipes(block, block.permutation, undefined, "machine")
   const {dimension, location} = block
   const coords = `${location.x} ${location.y} ${location.z}`
+  let data = get_data(block);
+
+  if(data?.visual_entity){
+    let entity = dimension.getEntities({type: block.typeId, location: { x: Math.floor(block.location.x) + 0.5, y: Math.floor(block.location.y) + 0.5,
+		z: Math.floor(block.location.z) + 0.5, }, maxDistance: 0.5,})[0];
+
+		if(entity) entity.remove();
+  }
+
   dimension.runCommand(`fill ${coords} ${coords} air destroy`)
 }
 

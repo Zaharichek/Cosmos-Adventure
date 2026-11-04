@@ -130,6 +130,13 @@ export const machine_component = {
 
 		const machine_name = perm.type.id.replace('cosmos:', '');
 		if(machines[machine_name].multi_block) multi_block_machines[perm.type.id](block, true);
+
+		if(machines[machine_name].visual_entity){
+			let entity = dimension.getEntities({type: perm.type.id, location: { x: Math.floor(block.location.x) + 0.5, y: Math.floor(block.location.y) + 0.5,
+				z: Math.floor(block.location.z) + 0.5,
+			}, maxDistance: 0.5,})[0];
+			if(entity) entity.remove();
+		}
 	},
 }
 
