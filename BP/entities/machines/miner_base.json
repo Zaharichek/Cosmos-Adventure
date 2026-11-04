@@ -46,7 +46,8 @@
                 "family": [
                     "cosmos",
 					"has_power_input",
-					"multi_block"
+					"multi_block",
+					"astro_miner_base"
                 ]
             },
 			"minecraft:renders_when_invisible": {},
@@ -74,7 +75,7 @@
             },
             "minecraft:inventory": {
                 "container_type": "container",
-                "inventory_size": 75
+                "inventory_size": 77
             },
             "minecraft:pushable": {
                 "is_pushable": false,

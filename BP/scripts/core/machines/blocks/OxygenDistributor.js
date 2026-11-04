@@ -13,7 +13,7 @@ const data = {
     o2: {input: "left", capacity: 6000, maxInput: 8},
     onTick(entity, block) {
         let distributor = entity;
-        const visible_button = distributor.getDynamicProperty('visible_button')
+        const visible_button = distributor.getComponent("minecraft:dynamic_properties").get('visible_button')
         const container = distributor.getComponent('minecraft:inventory').container;
         const canister = container.getItem(CanisterSlot)
 
@@ -83,7 +83,7 @@ const data = {
             container.add_ui_display(StatusDisplay, '§rStatus: ' + status)
         }
         if (!container.getItem(ButtonSlot)) {
-            entity.setDynamicProperty('visible_button', !visible_button)
+            entity.getComponent("minecraft:dynamic_properties").set('visible_button', !visible_button)
             container.add_ui_toggle(ButtonSlot, visible_button ? 0 : 1)
         }
     }

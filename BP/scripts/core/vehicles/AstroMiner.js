@@ -1,7 +1,8 @@
-import { system, world, BlockPermutation } from "@minecraft/server"
+import { system, world, BlockPermutation, ItemStack } from "@minecraft/server"
 import { load_dynamic_object, save_dynamic_object } from "../../api/utils";
 import { get_multi_block_data } from "../mullti_blocks/MultiBlock";
 import { find_next_target_base } from "../mullti_blocks/blocks/MinerBase";
+import { get_entity } from "../../api/utils";
 
 /*
 MINE_LENGTH = 24;
@@ -24,10 +25,17 @@ const facing_yaw = {north: 180, south: 0, west: 90, east: 270};
 const unbreakable_blocks = [
     "minecraft:water", "minecraft:lava", "minecraft:bedrock", "minecraft:end_portal", "minecraft:end_frame",
     "minecraft:portal", "minecraft:rail", "minecraft:farmland", "minecraft:lever", "minecraft:redstone_wire",
-    "minecraft:stonebrick", "minecraft:mossy_cobblestone", "cosmos:walkway", "cosmos:astro_miner_base"
+    "minecraft:stone_bricks", "minecraft:mossy_cobblestone", "cosmos:walkway", "cosmos:astro_miner_base"
 ];
+const block_with_no_drop = [
+    "minecraft:tall_grass", "minecraft:short_grass", "minecraft:tall_dry_grass", "minecraft:short_dry_grass",
+    "minecraft:waterlily", "minecraft:wheat", "minecraft:potatoes", "minecraft:carrots", "minecraft:beetroot",
+    "minecraft:reeds"
+]
+
 export default function(entity){
     let info = load_dynamic_object(entity, "vehicle_data");
+
     info.ai_face = info.ai_face ?? "north";
     info.last_facing = info.last_facing ?? undefined;
 
@@ -36,12 +44,49 @@ export default function(entity){
 
     info.targ_rot = info.targ_rot ?? {x: 0, y: 0};
     info.mine_count_down = info.mine_count_down ?? 0;
+    info.mine_count = info.mine_count ?? 0;
     info.velocity = info.velocity ?? {x: 0, y: 0, z: 0}
     info.rot_speed = info.rot_speed ?? 1.5;
     info.ticks_existed = info.ticks_existed ?? 0;
     info.ticks_existed++;
 
     info.energy = info.energy ?? 0;
+
+    let player = world.getEntity(info.player_id);
+    
+    if(info.ticks_existed % 10 == 0){
+        let enabled = entity.getProperty("cosmos:enabled");
+        if(!enabled && info.ai_state > 1) entity.setProperty("cosmos:enabled", true)
+        else if(enabled && info.ai_state <= 1) entity.setProperty("cosmos:enabled", false)
+
+        let base = world.getEntity(info.base_id);
+        if(!base?.isValid){
+            base = entity.dimension.getEntities({type: "cosmos:astro_miner_base", maxDistance: 0.5, location: info.base_blocks})[0]
+            if(base){
+                let base_info = load_dynamic_object(base, "multi_block_data");
+                let facings = {0: "south", 180: "north", 90: "west", 270: "east"};
+
+                if(!base_info.miner_id && facings[base.getProperty("cosmos:rotation")] == info.base_facing){
+                    base_info.miner_id = entity.id;
+                    info.base_id = base.id;
+                    save_dynamic_object(base, base_info, "multi_block_data");
+                }
+            }else if(player && (info.fail_message & (1 << 3)) == 0){
+                player?.sendMessage({translate: "gui.message.astro_miner3.fail"})
+                info.fail_message += (1 << 3);
+            }
+        }
+    }
+    
+    if(!player){
+        // Go into dormant state if player is offline
+        if(info.velocity.x != 0 || info.velocity.y != 0 || info.velocity.z != 0){
+            entity.clearVelocity();
+            info.velocity = {x: 0, y: 0, z: 0};
+            save_dynamic_object(entity, info, "vehicle_data");
+        }
+        return;
+    }
 
     info.ai_state = info.ai_state !== undefined ? info.ai_state: 1;
 
@@ -52,21 +97,35 @@ export default function(entity){
 
     if(info.ai_face != info.last_facing){
         info.last_facing = info.ai_face;
-        broke_blocks(entity, 0, info.ai_face, 12, info)
-        broke_blocks(entity, 1, info.ai_face, 12, info)
-        broke_blocks(entity, 2, info.ai_face, 12, info)
+        broke_blocks(entity, 0, info.ai_face, 12, info, player)
+        broke_blocks(entity, 1, info.ai_face, 12, info, player)
+        broke_blocks(entity, 2, info.ai_face, 12, info, player)
     }
 
     switch(info.ai_state) {
+        case 0:
+            // Attempt to re-start every 30 seconds or so
+            if(info.ticks_existed % 600 == 0){
+                // The base was destroyed - see if it has been replaced?
+                if((info.fail_message & 8) >  0){
+                    let base = world.getEntity(info.base_id);
+                    at_base(base, entity, info, waypoints, minepoints, player);
+                }else{
+                    // See if the return path has been unblocked, and give a small amount of backup energy to try to get home
+                    info.ai_state = 4;
+                    if(info.energy <= 0) info.energy = 20
+                }
+            }
+            break;
         case 1:
             let base = world.getEntity(info.base_id);
-            at_base(base, entity, info, waypoints, minepoints);
+            at_base(base, entity, info, waypoints, minepoints, player);
             save_dynamic_object(entity, waypoints, "vehicle_data", "waypoints");
             save_dynamic_object(entity, minepoints, "vehicle_data", "minepoints");
             break;
         case 2:
             if(!move_to_target(entity, info, waypoints, minepoints)){
-                broke_blocks(entity, 2, info.ai_face, 2, info);
+                broke_blocks(entity, 2, info.ai_face, 2, info, player);
             }
             save_dynamic_object(entity, waypoints, "vehicle_data", "waypoints");
             save_dynamic_object(entity, minepoints, "vehicle_data", "minepoints");
@@ -74,7 +133,7 @@ export default function(entity){
         case 3:
             if(!do_mining(entity, info, minepoints) && info.ticks_existed % 2 == 0){
                 info.energy--;
-                broke_blocks(entity, 2, info.ai_face, 1, info);
+                broke_blocks(entity, 2, info.ai_face, 1, info, player);
             }
             save_dynamic_object(entity, minepoints, "vehicle_data", "minepoints");
             break;
@@ -93,7 +152,7 @@ export default function(entity){
             if(move_to_pos(entity.location, waypoints[waypoints.length - 1], true, info)) waypoints.pop()
             save_dynamic_object(entity, waypoints, "vehicle_data", "waypoints");
 
-            broke_blocks(entity, 1, info.ai_face, 4, info);
+            broke_blocks(entity, 1, info.ai_face, 4, info, player);
 
             break;
         case 5:
@@ -117,7 +176,7 @@ export default function(entity){
     save_dynamic_object(entity, info, "vehicle_data");
 }
 
-function at_base(base, miner, info, waypoints, minepoints){
+function at_base(base, miner, info, waypoints, minepoints, player){
     if(!base?.isValid){
         freeze(3, info);
         return;
@@ -127,7 +186,8 @@ function at_base(base, miner, info, waypoints, minepoints){
     waypoints.length = 0;
 
     let somethingTransferred = true;
-    if(info.ticks_existed % 5 == 0) somethingTransferred = transfer_items(miner, base, info);
+    let container = miner.getComponent("minecraft:inventory").container;
+    if(info.ticks_existed % 5 == 0) somethingTransferred = transfer_items(container, base);
 
     info.inventory_drops = 0;
   
@@ -141,32 +201,53 @@ function at_base(base, miner, info, waypoints, minepoints){
         info.energy += 16;
         base_info.energy -= base_data.energy.rate;
     }
-    // && this.hasHoldSpace()
-    if(info.energy >= 12000 && !somethingTransferred){
+
+    if(info.energy >= 12000 && !somethingTransferred && container.emptySlotsCount > 0){
         info.energy = 12000;
         if(find_next_target(base, info, minepoints)){
             info.ai_state = 2;
             waypoints.push({x: base.location.x, y: base.location.y + 1, z: base.location.z});
             info.mine_count = 0;
-        }else if ((info.fail_message & 64) == 0) info.fail_message += 64;
+        }else if(player && (info.fail_message & 64) == 0){
+            player.sendMessage({translate: "gui.message.astro_miner6.fail"})
+            info.fail_message += 64;
+        }
     }
 }
 
-function transfer_items(miner, base, info){
-    let miner_container = miner.getComponent("minecraft:inventory").container;
-    if(miner_container.emptySlotsCount == 226) return false;
+function transfer_items(miner_container, base){
+    let empty_slots = miner_container.emptySlotsCount;
+    if(empty_slots == 226) return false;
 
     let base_container = base.getComponent("minecraft:inventory").container;
 
-    let battery_count = base_container.getItem(72) ? 0: 1;
-    if(base_container.emptySlotsCount == battery_count) return false;
-
+    let first_empty_slot = base_container.firstEmptySlot();
     let size = 226 - miner_container.emptySlotsCount;
 
-    for(let i = -1; i <= size;){
-        i++;
+    let battery = base_container.getItem(72);
+
+    //a little crutch here so instead of large function i made this so transfer items method would'nt transfer them to battery slot
+    if(first_empty_slot == 72 || (size < empty_slots - 1 && !battery)){
+        base_container.setItem(72, new ItemStack("cosmos:ui"));
+    }
+
+   
+    let transferred_items = [];
+    for(let i = size; i >= 1;){
+        i--;
         let transferred = miner_container.transferItem(i, base_container);
-        if(transferred) return true;
+        if(transferred){
+            miner_container.setItem(i, transferred);
+            transferred_items.push(i);
+        }
+    }
+
+    transferred_items.forEach((index) => {
+        miner_container.transferItem(index, miner_container);
+    });
+
+    if(first_empty_slot == 72 || (size < empty_slots - 1 && !battery)){
+        base_container.setItem(72, undefined);
     }
 
     return true;
@@ -174,12 +255,15 @@ function transfer_items(miner, base, info){
 function freeze(fail, info){
     info.ai_state = 0;
     info.velocity = {x: 0, y: 0, z: 0};
-    if(info.fail_message & (1 << fail) == 0){
+
+    let player = world.getEntity(info.player_id);
+    if(player && (info.fail_message & (1 << fail)) == 0){
+        player.sendMessage({translate: "gui.message.astro_miner" + fail + ".fail"});
         info.fail_message += (1 << fail);
     }
 }
 
-function broke_blocks(miner, dist, ai_face, limit, info){
+function broke_blocks(miner, dist, ai_face, limit, info, player){
     if(info.mine_count_down > 0){
         info.mine_count_down -= 1;
         return false;
@@ -225,30 +309,43 @@ function broke_blocks(miner, dist, ai_face, limit, info){
     info.try_block_limit = limit;
     let is_way_barred = false;
 
-    if(in_front.y == Math.floor(info.base_pos.y) && in_front.x == Math.floor(info.base_pos.x) - ((info.base_facing == "east") ? 0 : 1) && in_front.z == Math.floor(info.base_pos.z) - ((info.base_facing == "south") ? 1 : 0)){
+    if(in_front.y == Math.floor(info.base_pos.y) && in_front.x == Math.floor(info.base_pos.x) - ((info.base_facing == "east") ? 1 : 0) && in_front.z == Math.floor(info.base_pos.z) - ((info.base_facing == "south") ? 1 : 0)){
         try_back_in(miner, info);
         return false;
     }
 
+    let blocking_block;
     for(let vector of mined_blocks){
         vector = {x: in_front.x + (vector.x * Math.cos(sides[ai_face]) - vector.z * Math.sin(sides[ai_face])), 
             y: in_front.y +  vector.y, 
             z: in_front.z + (vector.x * Math.sin(sides[ai_face]) + vector.z * Math.cos(sides[ai_face]))};
         let block = miner.dimension.getBlock(vector);
         if(block && !block.isAir){
-            if(!unbreakable_blocks.includes(block.typeId) && !block.hasTag("wire") && !block.hasTag("pipe")){
-                let item = block.getItemStack();
-                try{
-                    miner.getComponent('minecraft:inventory').container.addItem(item);
-                }catch{
-                    block.dimension.spawnItem(item, block.location);
+            if(!unbreakable_blocks.includes(block.typeId) && !block.hasTag("wire") && !block.hasTag("fluid_pipe") && !block.hasTag("machine")){
+                if(!block_with_no_drop.includes(block.typeId)){
+                    let item = block.getItemStack();
+                    try{
+                        miner.getComponent('minecraft:inventory').container.addItem(item);
+                    }catch{
+                        block.dimension.spawnItem(item, block.location);
+                    }
+                    info.mine_count++;
                 }
                 block.setPermutation(BlockPermutation.resolve("minecraft:air"))
-            }else is_way_barred = true;
+            }else{
+                blocking_block = block;
+                is_way_barred = true;
+            }
         }
     }
 
     if(is_way_barred){
+        if(player && blocking_block){
+            let message;
+            if(blocking_block.typeId == "minecraft:stone_bricks") message = {rawtext: [{translate: "gui.message.astro_miner1_a.fail"}, {"text": " "}, {translate: "gui.message.astro_miner1_b.fail"}]}
+            else message =  {rawtext: [{translate: "gui.message.astro_miner1_a.fail"}, {"text": " "}, {translate: blocking_block.localizationKey}]}
+            player.sendMessage(message);
+        }
         info.velocity = {x: 0, y: 0, z: 0};
         info.try_block_limit = 0;
         if(info.ai_state == 2) info.ai_state = 4
@@ -273,7 +370,7 @@ function try_back_in(miner, info){
     let {x, y, z} = info.base_pos;
     let {x: mx, y: my, z: mz} = miner.location;
 
-    if(((mx - x) ** 2 * (my - y) ** 2 * (mz - z) ** 2) <= 9.1){
+    if(((mx - x) ** 2 + (my - y) ** 2 + (mz - z) ** 2) <= 9.1){
         info.ai_state = 5;
         info.targ_rot.y = facing_yaw[info.base_facing]; 
     }else{

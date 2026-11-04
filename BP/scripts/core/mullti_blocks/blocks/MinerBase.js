@@ -6,7 +6,9 @@ import { reload_vehicle } from "../../vehicles/Vehicle.js";
 
 const BatterySlot = 72;
 const EnergyDisplay = 73;
-const ButtonSlot = 74;
+const StatusDisplay = 74;
+const DeltaDisplay = 75;
+const ButtonSlot = 76;
 const data = {
 	energy: {rate: 20, capacity: 16000, maxInput: 50},
 	onTick: onTick,
@@ -38,14 +40,52 @@ function onTick(astro_miner_base){
     let miner_id = miner_data.miner_id;
 	let energy = miner_data.energy ?? 0;
 	let astro_miner;
+	let miner_info;
 	if(miner_id){
 		astro_miner = world.getEntity(miner_id);
 		if(!astro_miner?.isValid) miner_id = undefined;
+		else miner_info = load_dynamic_object(astro_miner, "vehicle_data");
 	}
 
 	energy = charge_from_battery(astro_miner_base, energy, BatterySlot)
     if(!(system.currentTick % 20)) astro_miner_base.addEffect("invisibility", 9999, {showParticles: false});
+	let status = "";
+	let delta = "";
+	
+	if(miner_info){
+		let m_loc = astro_miner.location;
+		let b_lock = astro_miner_base.location;
+		switch(miner_info.ai_state){
+			case -1:
+				status = " §cOffline"
+				break;
+			case 0:
+				status = "§cStuck at: ";
+				delta = `§2\nΔx: ${Math.round(m_loc.x - b_lock.x)}\nΔy: ${Math.round(m_loc.y - b_lock.y)}\nΔz: ${Math.round(m_loc.z - b_lock.z)}`
+				break;
+			case 1:
+				status = "§aDocked"
+				break;
+		    case 2:
+				status = "§aTraveling" + `\n\n\n\n§2Mined: ${miner_info.mine_count}`
+				delta = `§2\nΔx: ${Math.round(m_loc.x - b_lock.x)}\nΔy: ${Math.round(m_loc.y - b_lock.y)}\nΔz: ${Math.round(m_loc.z - b_lock.z)}`
+				break;
+			case 3:
+				status = "§aMining" + `\n\n\n\n§2Mined: ${miner_info.mine_count}`
+				delta = `§2\nΔx: ${Math.round(m_loc.x - b_lock.x)}\nΔy: ${Math.round(m_loc.y - b_lock.y)}\nΔz: ${Math.round(m_loc.z - b_lock.z)}`
+				break;
+			case 4:
+				status = "§aReturning" + `\n\n\n\n§2Mined: ${miner_info.mine_count}`
+				delta = `§2\nΔx: ${Math.round(m_loc.x - b_lock.x)}\nΔy: ${Math.round(m_loc.y - b_lock.y)}\nΔz: ${Math.round(m_loc.z - b_lock.z)}`
+				break;
+			case 5:
+				status = "§aDocking";
+				break;
+		}
+	}
 
+	container.add_ui_display(DeltaDisplay, delta);
+	container.add_ui_display(StatusDisplay, status);
 	container.add_ui_display(EnergyDisplay, `Energy Storage\n§aEnergy: ${energy} gJ\n§cMax Energy: ${data.energy.capacity} gJ`, Math.round((energy / data.energy.capacity) * 66))
 	save_dynamic_object(astro_miner_base, {miner_id, energy}, "multi_block_data")
 }
@@ -175,36 +215,33 @@ buttons[ButtonSlot] = function (entity, item) {
 world.beforeEvents.playerInteractWithEntity.subscribe((event) => {
 	if(event.target.typeId == "cosmos:astro_miner_base" && event.itemStack?.typeId == "cosmos:astro_miner_item"){
 		const { target: base, itemStack: item } = event;
-		let miner_data = load_dynamic_object(base, "multi_block_data") ?? {};
-		if(miner_data?.miner_id) return;
+		let base_data = load_dynamic_object(base, "multi_block_data") ?? {};
+		if(base_data?.miner_id) return;
 
 		system.run(() => {
 			let rotation = base.getProperty("cosmos:rotation");
 			let {x, y, z} = base.location;
-			let astro_miner = base.dimension.spawnEntity("cosmos:astro_miner", 
-			{x: x + Math.round(Math.cos((rotation + 90)/57.3)), y: y, z: z + Math.round(Math.sin((rotation + 90)/57.3))});
+
+			let spawn_pos = {x: x + Math.round(Math.cos((rotation + 90)/57.3)), y: y, z: z + Math.round(Math.sin((rotation + 90)/57.3))};
+			let astro_miner = base.dimension.spawnEntity("cosmos:astro_miner", spawn_pos);
 			astro_miner.setProperty("cosmos:rotation_y", rotation);
             
 			let target_points = find_target_points(base.location, rotation);
 
 			reload_vehicle(astro_miner);
-			save_dynamic_object(astro_miner, {base_id: base.id, base_pos: {x: base.location.x, y: base.location.y + 1, z: base.location.z},
-			    base_facing: {0: "south", 180: "north", 90: "west", 270: "east"}[`${rotation}`], rotation: {x: 0, y: rotation},
-				ai_face: {0: "south", 180: "north", 90: "west", 270: "east"}[`${rotation}`],
-				targ_rot: {x: 0, y: rotation}}, "vehicle_data");
+
+			let facings = {0: "south", 180: "north", 90: "west", 270: "east"};
+			save_dynamic_object(astro_miner, {base_id: base.id, base_pos: {x: spawn_pos.x, y: y  + 1,
+				z: spawn_pos.z}, base_facing: facings[`${rotation}`], rotation: {x: 0, y: rotation},
+				ai_face: facings[`${rotation}`],
+				targ_rot: {x: 0, y: rotation}, player_id: event.player.id, base_blocks: {x: x, y: y, z: z}}, "vehicle_data");
 			
-			miner_data.miner_id = astro_miner.id;
+			base_data.miner_id = astro_miner.id;
 			save_dynamic_object(astro_miner, [], "vehicle_data", "waypoints");
 			save_dynamic_object(astro_miner, [], "vehicle_data", "minepoints");
 
-			miner_data.ai_face = (rotation < 45 || rotation > 315) ? "south":
-            (rotation < 135) ? "east":
-			(rotation < 225) ? "north":
-            "west";
-			miner_data.target_rotation = {x: 0, y: rotation};
-
 			save_dynamic_object(base, target_points, "multi_block_data", "target_points");
-			save_dynamic_object(base, miner_data, "multi_block_data")
+			save_dynamic_object(base, base_data, "multi_block_data")
         });
 		event.cancel = true;
 	}
