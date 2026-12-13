@@ -17,6 +17,7 @@ import OxygenDistributor from './blocks/OxygenDistributor'
 import SolarPanel from './blocks/SolarPanel'
 import Deconstructor from './blocks/Deconstructor'
 import MethaneSynthesizer from './blocks/MethaneSynthesizer'
+import Terraformer from './blocks/Terraformer'
 
 const AllMachines = {
 	coal_generator: CoalGenerator,
@@ -40,6 +41,8 @@ const AllMachines = {
 	water_electrolyzer: WaterElectrolyzer,
 	gas_liquefier: GasLiquefier,
 	deconstructor: Deconstructor,
-    methane_synthesizer: MethaneSynthesizer
+    methane_synthesizer: MethaneSynthesizer,
+	terraformer: Terraformer,
+	parachest: Parachest
 }
 export default AllMachines
