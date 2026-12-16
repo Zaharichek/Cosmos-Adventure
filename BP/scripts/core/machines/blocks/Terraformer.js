@@ -60,6 +60,8 @@ const data = {
         energy = charge_from_machine(terraformer, energy);
         energy = charge_from_battery(terraformer, energy, BatterySlot);
 
+        let trees = variables.trees || [];
+
         let terraformer_info = terraformers.get(JSON.stringify(block.location));
 
         let terraformables = terraformer_info?.terraformables ?? [];
@@ -96,6 +98,33 @@ const data = {
                 terraformables.splice(random_index, 1);
             }
         }
+
+        if(!(system.currentTick % 50) && grass_blocks.length > 0){ 
+            let random_index = Math.round(Math.random() * (grass_blocks.length - 1));
+            let random_vec = grass_blocks[random_index];
+            let random_block = terraformer.dimension.getBlock(random_vec);
+            let sappling = random_block.above();
+
+            
+            let flag = false;
+
+            // Attempt to prevent placement too close to other trees
+            for (let block_pos of trees)
+            {
+                if ((sappling.location.x - block_pos.x) ** 2 + (sappling.location.y - block_pos.y) ** 2 + (sappling.location.z - block_pos.z) ** 2 < 71)
+                {
+                    flag = true;
+                    break;
+                }
+            }
+
+            if(random_block?.typeId == "minecraft:grass_block" && !flag){
+                trees.push(sappling.location);
+                sappling.setPermutation(BlockPermutation.resolve("minecraft:oak_sapling"));
+
+                grass_blocks.splice(random_index, 1);
+            }
+        }
         
 
         let active = (bubble_radius > 1 && energy > 0 && o2 > 30);
@@ -106,7 +135,7 @@ const data = {
         if(!(system.currentTick % 20)) energy = Math.max(energy - 5, 0);
         
         //entity.setProperty("cosmos:bubble_radius", visible_button ? bubble_radius : 0)
-        save_machine_data(terraformer, {energy, bubble_radius});
+        save_machine_data(terraformer, {energy, bubble_radius, trees});
         /*
         if(ui_opened || !container.getItem(StatusDisplay)){
             let status = (energy <= (data.energy.rate * 2))? "§4Not Enough Power":
